@@ -1,0 +1,71 @@
+# Section 3 · machine-readable half of your design. The checker recomputes every number here.
+# Your DESIGN file (Markdown, PDF, slides, a drawn diagram — your choice) explains WHY.
+app:
+  name: "LogiX-VN Parcel Vision Sorting (100x)"
+  one_line: "Phân loại ảnh kiện hàng 64x64 thời gian thực cho 100 trạm băng chuyền LogiX-VN trên toàn quốc."
+load:
+  peak_rps: 20000
+  peak_to_avg: 4.0
+  slo_p95_ms: 150
+  assumption_why: "100 trạm băng chuyền hoạt động đồng thời (mở rộng 100x từ 1 trạm đơn lẻ ~200 kiện/s); giờ cao điểm flash-sale đạt 200 req/s/trạm (tổng 20,000 req/s, gấp 4x mức trung bình 5,000 req/s) và tay gạt cơ khí yêu cầu p95 <= 150 ms."
+tiers:
+  - name: "ingest-gateway"
+    kind: "Deployment"
+    bound: "io"
+    load_share: 1.0
+    per_replica_rps: 2500
+    target_util: 0.7
+    replicas_peak: 12
+    replicas_min: 3
+    latency_s: 0.015
+    in_flight: 300.0
+    cold_start_s: 5.0
+    scale_signal: "concurrency"
+    gpu: {type: none, per_replica: 0, sharing: none}
+  - name: "gpu-classifier"
+    kind: "Deployment"
+    bound: "gpu"
+    load_share: 1.0
+    per_replica_rps: 14000
+    target_util: 0.7
+    replicas_peak: 3
+    replicas_min: 2
+    latency_s: 0.008
+    in_flight: 160.0
+    cold_start_s: 25.0
+    scale_signal: "queue_depth"
+    gpu: {type: "Tesla T4", per_replica: 1, sharing: "dedicated"}
+  - name: "route-postproc"
+    kind: "Deployment"
+    bound: "cpu"
+    load_share: 0.2
+    per_replica_rps: 1000
+    target_util: 0.7
+    replicas_peak: 6
+    replicas_min: 2
+    latency_s: 0.025
+    in_flight: 100.0
+    cold_start_s: 8.0
+    scale_signal: "queue_depth"
+    gpu: {type: none, per_replica: 0, sharing: none}
+evidence:
+  from_s1: {X_gpu_img_s: 18675.89, T_cold_s: 0.245}
+  from_s2: {queue_policy_p95_wait_s: 1, cpu_policy_p95_wait_s: 187}
+cost:
+  gpu_hour_usd: 0.55
+  gpu_hours_per_day_min: 48
+  gpu_hours_per_day_peak: 72
+  usd_per_1k_requests: 0.00011
+failure_modes:
+  - what: "Khung hình camera băng chuyền bị mờ/nhòe hoặc cắt sai kích thước dẫn đến tỷ lệ nhãn confidence thấp (< 0.6) tăng đột biến."
+    detect: "Prometheus metric parcel_low_confidence_ratio > 0.08 trong 60s tại trạm cụ thể hoặc tỷ lệ lỗi decode uint8 tăng."
+    respond: "Chuyển kiện hàng sang nhánh kiểm tra thủ công (manual chute), bật cảnh báo camera/đèn chiếu sáng tại trạm và bỏ qua retry vô ích trên GPU."
+  - what: "Lưu lượng flash-sale tăng đột ngột gấp 3x vượt quá headroom λ·T_cold trước khi pod GPU mới kịp Ready."
+    detect: "KEDA queue_depth_per_gpu > 250 hoặc p95 wait_s vượt 60 ms trong 15s liên tiếp."
+    respond: "Giữ sẵn tối thiểu 2 replica (HA + headroom), kích hoạt dynamic batching (tăng INFER_BATCH 128 -> 256) để nâng thông lượng tức thời và hạ cấp các kiện không gấp về fallback route."
+  - what: "Pod gpu-classifier gặp lỗi CUDA Xid / OOM hoặc node T4 mất kết nối giữa lúc băng chuyền đang chạy."
+    detect: "readinessProbe (/readyz) thất bại 2 lần liên tiếp hoặc DCGM metric dcgm_xid_errors > 0."
+    respond: "Kubelet loại pod khỏi Service Endpoints ngay lập tức, PodDisruptionBudget bảo vệ replica còn lại gánh tải, đồng thời Kubernetes reschedule pod mới lên node T4 dự phòng."
+  - what: "Lệch tải theo kho lớn (ví dụ kho HCM chiếm >45% kiện hàng) làm nghẽn cục bộ một worker ở tầng route-postproc."
+    detect: "Chênh lệch queue_lag giữa các partition/worker > 1.25x trong 30s."
+    respond: "Áp dụng shard_key bằng toàn bộ parcel_id kết hợp hash xác định blake2b (đã kiểm chứng ở S2 đạt imbalance 1.03x) thay cho mã kho."

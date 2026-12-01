@@ -1,0 +1,91 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gpu-classifier
+  namespace: logix-sorting
+  labels:
+    app: gpu-classifier
+    tier: gpu
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: gpu-classifier
+  template:
+    metadata:
+      labels:
+        app: gpu-classifier
+        tier: gpu
+    spec:
+      nodeSelector:
+        accelerator: nvidia-tesla-t4
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: resnet18-fp16
+          image: registry.logix.vn/parcel-vision:resnet18-fp16-v1
+          ports:
+            - name: grpc
+              containerPort: 8000
+            - name: http
+              containerPort: 8080
+          env:
+            - name: PRECISION
+              value: "fp16"
+            - name: INFER_BATCH
+              value: "128"
+            - name: GPU_PREPROC
+              value: "true"
+            - name: CUDA_VISIBLE_DEVICES
+              value: "0"
+          resources:
+            requests:
+              cpu: "2"
+              memory: "6Gi"
+              nvidia.com/gpu: 1
+            limits:
+              cpu: "4"
+              memory: "8Gi"
+              nvidia.com/gpu: 1
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 5
+            timeoutSeconds: 2
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 30
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 3
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: gpu-classifier
+  namespace: logix-sorting
+spec:
+  selector:
+    app: gpu-classifier
+  ports:
+    - name: grpc
+      port: 8000
+      targetPort: grpc
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: gpu-classifier-pdb
+  namespace: logix-sorting
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: gpu-classifier
