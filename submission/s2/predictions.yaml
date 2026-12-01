@@ -1,0 +1,8 @@
+# Section 2 · write this BEFORE `python run.py s2 matrix`. The run records when this file was saved.
+# check local suggests a worker count. Choose n_workers below before you predict.
+# matrix uses this count; an explicit --n must match it. Do not edit after measuring.
+# A number and one sentence of why. Wrong predictions cost nothing; missing reasoning does.
+n_workers: 8
+w1_route_cost:   {threads: 1.0, processes: 4.0, async: 1.0, why: "w1 chỉ chạy trên 1 GIL thread, mặc dù không có async nhưng process có thể tăng mạnh."}
+w2_checksum:     {threads: 4.0, processes: 3.0, async: 1.0, why: "w2 chạy trên 4 GIL thread, mặc dù không có async nhưng process có thể tăng mạnh, tuy nhiên process không tăng mạnh bằng w1 vì có chi phí khởi tạo process."}
+w3_remote_call:  {threads: 7.0, processes: 6.0, async: 7.0, why: "w3 chạy trên 8 GIL thread, có async nên gửi song song được, vì vậy process tăng mạnh hơn cả w1 và w2, tuy nhiên vẫn tốn chi phí khởi tạo process."}
